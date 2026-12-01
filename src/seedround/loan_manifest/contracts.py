@@ -25,14 +25,27 @@ class Exposure:
     epoch: int
     at: int
     failed: bool
+    key: str | None = None
+    taxon: str | None = None
 
     @classmethod
     def parse(cls, body):
         row = mapping(body, 'outcome')
         if type(row.get('failed')) is not bool:
             raise ContractError('failed: BOOLEAN_REQUIRED')
+        key = row.get('key')
+        if key is None:
+            key = row.get('seed_key', row.get('source', row.get('lot')))
+        if key is not None:
+            key = identifier(key, 'key')
+        taxon = row.get('taxon')
+        if taxon is None:
+            taxon = row.get('group', row.get('family', row.get('genus')))
+        if taxon is not None:
+            taxon = identifier(taxon, 'taxon')
         return cls(identifier(row.get('event'), 'event'), identifier(row.get('run'), 'run'),
-                   integer(row.get('epoch'), 'epoch'), integer(row.get('at'), 'at'), row['failed'])
+                   integer(row.get('epoch'), 'epoch'), integer(row.get('at'), 'at'), row['failed'],
+                   key, taxon)
 
 
 def rolling_funnel(journal, epoch, at):

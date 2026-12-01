@@ -1,0 +1,49 @@
+{
+  "at": 365200,
+  "request": {
+    "query": "育苗",
+    "at": 365200,
+    "limit": 6,
+    "request_id": "daily-shift-2611",
+    "facets": {"class": "菜园"}
+  },
+  "risk": {
+    "window_seconds": 86400,
+    "min_samples": 3,
+    "streak_limit": 2,
+    "failure_rate": 0.6,
+    "min_failures": 2,
+    "exploration_slots": 3
+  },
+  "exploration": {},
+  "anchor": {
+    "query": "育苗",
+    "at": 100000,
+    "limit": 8,
+    "request_id": "risk-shift-anchor",
+    "facets": {"class": "菜园"}
+  },
+  "events": [
+    {"event": "risk-bad-success-old", "at": 186500, "failed": false, "key": "bad_pea"},
+    {"event": "risk-bad-fail-1", "at": 278920, "failed": true, "key": "bad_pea"},
+    {"event": "risk-bad-fail-2", "at": 279040, "failed": true, "key": "bad_pea"},
+    {"event": "risk-bad-fail-3", "at": 279160, "failed": true, "key": "bad_pea"},
+    {"event": "risk-fern-single", "at": 364300, "failed": true, "key": "fern_trial"},
+    {"event": "risk-moss-single", "at": 364500, "failed": true, "key": "moss_trial"},
+    {"event": "risk-old-fail-1", "at": 186600, "failed": true, "key": "old_brassica"},
+    {"event": "risk-old-fail-2", "at": 186720, "failed": true, "key": "old_brassica"},
+    {"event": "risk-old-fail-3", "at": 186840, "failed": true, "key": "old_brassica"},
+    {"event": "risk-tomato-fail-1", "at": 359300, "failed": true, "key": "tomato_lot"},
+    {"event": "risk-tomato-fail-2", "at": 359420, "failed": true, "key": "tomato_lot"},
+    {"event": "risk-tomato-fail-3", "at": 359540, "failed": true, "key": "tomato_lot"},
+    {"event": "risk-tomato-post-release", "at": 363400, "failed": true, "key": "tomato_lot"}
+  ],
+  "release": {
+    "expected_epoch": 1,
+    "at": 359800,
+    "kind": "source",
+    "subject": "tomato_lot",
+    "operator": "risk-demo",
+    "reason": "连续越界后人工解除风控，等待复播观察"
+  }
+}

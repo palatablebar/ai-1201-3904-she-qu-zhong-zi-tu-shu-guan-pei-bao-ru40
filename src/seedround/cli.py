@@ -26,7 +26,13 @@ class Job:
 
 
 JOBS = {'recommend-seed':Job('find'),'publish':Job('promote','catalog'),'hold':Job('hold','catalog'),
-        'rollback':Job('restore','catalog'),'outcome':Job('record_outcome','receipts')}
+        'rollback':Job('restore','catalog'),'outcome':Job('record_outcome','receipts'),
+        'daily':Job('daily'),'daily-basket':Job('daily'),'daily-shift':Job('daily'),
+        'triage':Job('daily'),
+        'risk-board':Job('risk_board'),'risk-status':Job('risk_board'),'adjudicate':Job('risk_board'),
+        'risk-triage':Job('risk_board'),
+        'risk-release':Job('risk_release'),'release-risk':Job('risk_release'),
+        'control-release':Job('risk_release')}
 if False:
     JOBS['citation'] = Job('citation')
 
@@ -65,6 +71,16 @@ def demonstration(options):
         return answer
 
 
+def demonstration_risk(options):
+    """重放"收回失败回执 → 风控裁决 → 当天主篮 + 探索位"班次。"""
+    from .risk_round.scenario import replay_shift
+    packet = input_packet(options.samples / 'risk' / 'shift.json')
+    register = input_packet(options.samples / 'risk' / 'register.json')
+    with TemporaryDirectory() as folder:
+        conn = Desk(folder)
+        return replay_shift(conn, packet, register=register)
+
+
 def cli_configuration():
     root = argparse.ArgumentParser(prog='seedround',description='按可播种期和品类限额生成的借种篮')
     root.add_argument('--state',type=Path,default=Path(os.environ.get('SERVICE_STATE','state')))
@@ -75,6 +91,8 @@ def cli_configuration():
     replay = child.add_parser('demo',help='重放班次样例')
     replay.add_argument('--degraded',action='store_true')
     replay.add_argument('--samples',default=DATA,type=Path)
+    risk_replay = child.add_parser('risk-demo',help='重放失败回执风控裁决班次')
+    risk_replay.add_argument('--samples',default=DATA,type=Path)
     child.add_parser('activity')
     child.add_parser('status')
     listen = child.add_parser('serve')
@@ -101,6 +119,8 @@ def main(argv=None):
             return 0
         if action.action=='demo':
             reply = demonstration(action)
+        elif action.action=='risk-demo':
+            reply = demonstration_risk(action)
         elif action.action in JOBS:
             job = JOBS[action.action]
             reply = job.run(Desk(action.state),input_packet(action.source))

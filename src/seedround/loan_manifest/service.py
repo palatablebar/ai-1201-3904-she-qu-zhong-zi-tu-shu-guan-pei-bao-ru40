@@ -15,12 +15,48 @@ CREATE TABLE IF NOT EXISTS decisions (
     PRIMARY KEY(release,ticket)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS correspondence (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
     ticket TEXT NOT NULL, release INTEGER NOT NULL, verified_at INTEGER NOT NULL,
     handle TEXT NOT NULL UNIQUE, outcome INTEGER NOT NULL,
-    PRIMARY KEY(release,ticket), FOREIGN KEY(release,ticket) REFERENCES decisions(release,ticket)
-) WITHOUT ROWID;
+    seed_key TEXT, taxon TEXT,
+    FOREIGN KEY(release,ticket) REFERENCES decisions(release,ticket)
+);
 CREATE INDEX IF NOT EXISTS feedback_watermark ON correspondence(release,verified_at);
 '''
+
+CORRESPONDENCE_COLUMNS = {
+    'seed_key': 'TEXT',
+    'taxon': 'TEXT',
+}
+
+
+def migrate_correspondence(sql):
+    """把旧的 (release,ticket) 主键回执表升级为每条回执一行。
+
+    旧模型一张配包决定只能挂一条结果回执；失败回执按种源归因后，同一决定
+    可能收回多条回执，因此改用自增主键，``handle`` 仍保证事件幂等。
+    """
+    columns = sql.execute('PRAGMA table_info(correspondence)').fetchall()
+    names = {row[1] for row in columns}
+    for name, declaration in CORRESPONDENCE_COLUMNS.items():
+        if name not in names:
+            sql.execute(f'ALTER TABLE correspondence ADD COLUMN {name} {declaration}')
+    if 'id' in names:
+        return
+    sql.executescript('''
+CREATE TABLE correspondence_new (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket TEXT NOT NULL, release INTEGER NOT NULL, verified_at INTEGER NOT NULL,
+    handle TEXT NOT NULL UNIQUE, outcome INTEGER NOT NULL,
+    seed_key TEXT, taxon TEXT,
+    FOREIGN KEY(release,ticket) REFERENCES decisions(release,ticket)
+);
+INSERT INTO correspondence_new (ticket,release,verified_at,handle,outcome,seed_key,taxon)
+    SELECT ticket,release,verified_at,handle,outcome,seed_key,taxon FROM correspondence;
+DROP TABLE correspondence;
+ALTER TABLE correspondence_new RENAME TO correspondence;
+CREATE INDEX IF NOT EXISTS feedback_watermark ON correspondence(release,verified_at);
+''')
 
 
 class Files:
@@ -30,6 +66,7 @@ class Files:
         with self.access() as sql:
             sql.execute('PRAGMA journal_mode=WAL')
             sql.executescript(INSTALL)
+            migrate_correspondence(sql)
 
     @contextmanager
     def access(self, *, write=False):
@@ -82,13 +119,50 @@ class Receipts:
             arrival, destination, _, _ = related
             if result.at<arrival:
                 raise ContractError('OUTCOME_PRECEDES_REQUEST')
-            state = (result.run,result.epoch,result.at,result.event,int(result.failed))
-            written = store.execute('INSERT INTO correspondence VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING',state).rowcount
+            state = (result.run,result.epoch,result.at,result.event,int(result.failed),
+                     result.key,result.taxon)
+            written = store.execute(
+                'INSERT INTO correspondence (ticket,release,verified_at,handle,outcome,seed_key,taxon) '
+                'VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING', state).rowcount
             if not written:
-                former = store.execute('SELECT * FROM correspondence WHERE handle=?',(result.event,)).fetchone()
+                former = store.execute(
+                    'SELECT ticket,release,verified_at,handle,outcome,seed_key,taxon '
+                    'FROM correspondence WHERE handle=?',(result.event,)).fetchone()
                 if former != state:
                     raise Conflict('OUTCOME_ALREADY_RECORDED')
         return {'event':result.event,'duplicate':not written,'route':destination}
+
+    def risk_events(self, cutoff):
+        """All failure receipts at or before the shift cutoff, across activations.
+
+        Returns attributed and unattributed rows; the adjudication engine decides
+        which rows can be bound to a seed source (key) or taxon (group).
+        """
+        with self.data.access() as store:
+            rows = store.execute(
+                'SELECT handle,verified_at,outcome,seed_key,taxon,ticket,release '
+                'FROM correspondence WHERE verified_at<? ORDER BY verified_at,handle',
+                (cutoff,)).fetchall()
+        return [{'event':handle,'at':when,'failed':bool(failed),'key':seed_key,
+                 'taxon':taxon,'run':ticket,'epoch':release}
+                for handle,when,failed,seed_key,taxon,ticket,release in rows]
+
+    def key_groups(self):
+        """Key -> group declarations carried by already-saved decisions."""
+        groups = {}
+        with self.data.access() as store:
+            rows = store.execute('SELECT contents FROM decisions').fetchall()
+        for (contents,) in rows:
+            try:
+                payload = json.loads(contents)
+            except (ValueError, TypeError):
+                continue
+            for item in payload.get('items', ()):
+                key = item.get('key')
+                group = item.get('group')
+                if isinstance(key, str) and isinstance(group, str):
+                    groups.setdefault(key, group)
+        return groups
 
     def observations(self, version, start, cutoff):
         command = '''SELECT destination,count(*),sum(outcome) FROM correspondence c JOIN decisions d

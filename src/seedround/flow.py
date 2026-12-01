@@ -10,6 +10,8 @@ from .variety_basket.service import choose_with_metrics, validate as validate_di
 from .loan_manifest.contracts import RunKey, rolling_funnel
 from .loan_manifest.service import Receipts
 from .growing_calendar.service import assess, validate as validate_field
+from .risk_round.ledger import RiskLedger
+from .risk_round.service import daily_round, release_control, risk_board_round
 
 
 @dataclass
@@ -22,8 +24,21 @@ class Inquiry:
         window = epoch_horizon(self.release,self.request.at)
         return journal.observations(self.receipt.epoch,window['first_observation'],window['before'])
 
-    def decide(self, stats):
+    def decide(self, stats, *, deny_keys=(), deny_reasons=None, allow_keys=None):
         permitted, filtered = available(self.release,self.request)
+        if allow_keys is not None:
+            allowed = set(allow_keys)
+            for key in list(permitted):
+                if key not in allowed:
+                    filtered['RISK_OUTSIDE_EXPLORATION_SLOT'] = filtered.get(
+                        'RISK_OUTSIDE_EXPLORATION_SLOT', 0) + 1
+                    permitted.pop(key)
+        reasons = deny_reasons or {}
+        for key in deny_keys:
+            if key in permitted:
+                code = reasons.get(key, 'RISK_CONTROLLED_SOURCE')
+                filtered[code] = filtered.get(code, 0) + 1
+                del permitted[key]
         local = replace(self.release,rows=permitted)
         candidates, receipt = inspect_query(local,self.request)
         route, evidence, weights = distribution(local,self.request,candidates,stats)
@@ -41,6 +56,32 @@ class Desk:
         directory = Path(root)
         self.catalog = Catalog(directory/'field.db',self.compile)
         self.receipts = Receipts(directory/'service.db')
+        self.risk = RiskLedger(directory/'risk.db')
+
+    def daily(self, patch):
+        """当天班次：失败回执裁决 + 现有配包 → 主篮与探索位。"""
+        return daily_round(self, patch)
+
+    # 入口别名，方便运营脚本按业务语汇调用。
+    daily_basket = daily
+    triage = daily
+    daily_shift = daily
+
+    def risk_board(self, patch):
+        """只裁决不选篮的风控看板。"""
+        return risk_board_round(self, patch)
+
+    risk_status = risk_board
+    adjudicate = risk_board
+    risk_triage = risk_board
+    evaluate_risk = risk_board
+
+    def risk_release(self, patch):
+        """人工解除种源/科属风控；解除后再失败由 daily 裁决同步回控。"""
+        return release_control(self, patch)
+
+    release_risk = risk_release
+    lift_risk_control = risk_release
 
     @staticmethod
     def compile(items, settings, previous, pending):

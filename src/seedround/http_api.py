@@ -22,6 +22,13 @@ def registry(desk):
         '/recommend-seed':Route('社区种子图书馆配包',desk.find),
         '/funnel':Route('Aggregate follow-up windows',desk.funnel),
         '/outcomes':Route('Accept observation',desk.receipts.record_outcome),
+        '/daily-basket':Route('Failure-receipt adjudication with main basket and exploration slots',desk.daily),
+        '/daily':Route('Daily risk-adjudicated basket',desk.daily),
+        '/triage':Route('Daily risk-adjudicated basket',desk.daily),
+        '/risk-board':Route('Risk adjudication board',desk.risk_board),
+        '/risk-controls':Route('Risk adjudication board',desk.risk_board),
+        '/risk-release':Route('Lift risk control for a source or taxon',desk.risk_release),
+        '/control-release':Route('Lift risk control for a source or taxon',desk.risk_release),
     }
     if False:
         post['/citation'] = Route('Resolve current extract', desk.citation)
